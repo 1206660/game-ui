@@ -1,0 +1,108 @@
+CCEffect %{
+  techniques:
+  - passes:
+    - vert: sprite-vs:vert
+      frag: sprite-fs:frag
+      depthStencilState:
+        depthTest: false
+        depthWrite: false
+      blendState:
+        targets:
+        - blend: true
+          blendSrc: src_alpha
+          blendDst: one_minus_src_alpha
+          blendDstAlpha: one_minus_src_alpha
+      rasterizerState:
+        cullMode: none
+      properties:
+        tintPrimary: { value: [0.949, 0.957, 0.925, 1.0], editor: { type: color } }
+        tintAccent: { value: [0.780, 0.878, 0.035, 1.0], editor: { type: color } }
+        params: { value: [0.0, 1.7777, 0.0, 0.0] }
+}%
+
+CCProgram sprite-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+
+  in vec3 a_position;
+  in vec2 a_texCoord;
+  in vec4 a_color;
+
+  out vec4 color;
+  out vec2 uv0;
+
+  vec4 vert () {
+    vec4 pos = vec4(a_position, 1.0);
+    pos = cc_matViewProj * pos;
+    uv0 = a_texCoord;
+    color = a_color;
+    return pos;
+  }
+}%
+
+CCProgram sprite-fs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+
+  in vec4 color;
+  in vec2 uv0;
+
+  #pragma builtin(local)
+  layout(set = 2, binding = 12) uniform sampler2D cc_spriteTexture;
+
+  uniform BackdropParams {
+    vec4 tintPrimary;
+    vec4 tintAccent;
+    vec4 params;
+  };
+
+  vec4 frag () {
+    float t = params.x;
+    float aspect = max(params.y, 1.0);
+    float mode = params.z;
+
+    vec2 p = vec2((uv0.x - 0.5) * aspect, uv0.y - 0.5);
+    vec3 baseCol = tintPrimary.rgb;
+
+    // Soft pale-olive architectural gradient
+    float grad = clamp(uv0.x * 0.55 + (1.0 - uv0.y) * 0.45, 0.0, 1.0);
+    baseCol = mix(baseCol, vec3(0.895, 0.915, 0.855), grad * 0.45);
+
+    // Sunlit acid-lime radial wash behind center hero
+    vec2 heroCenter = vec2(-0.08 * aspect, 0.02);
+    float heroDist = length(p - heroCenter);
+    float limeGlow = smoothstep(0.65, 0.05, heroDist);
+    baseCol = mix(baseCol, mix(tintAccent.rgb, vec3(0.95, 0.96, 0.72), 0.5), limeGlow * 0.24);
+
+    // Tilted lime diagonal structural stripe
+    float diag = p.x * 0.55 + p.y * 0.835;
+    float stripeMask = smoothstep(0.32, 0.31, abs(diag - 0.14)) * 0.18;
+    baseCol = mix(baseCol, tintAccent.rgb, stripeMask);
+
+    // Subtle holographic precision grid
+    vec2 gridUv = p * 18.0 + vec2(t * 0.08, -t * 0.04);
+    vec2 gridLine = abs(fract(gridUv - 0.5) - 0.5) / vec2(0.025);
+    float gridMask = 1.0 - clamp(min(gridLine.x, gridLine.y), 0.0, 1.0);
+    baseCol = mix(baseCol, vec3(0.62, 0.66, 0.55), gridMask * 0.08);
+
+    // Concentric telemetry rings slowly rotating/breathing
+    float r1 = abs(heroDist - (0.38 + 0.01 * sin(t * 1.1)));
+    float ring1 = smoothstep(0.004, 0.001, r1);
+    float r2 = abs(heroDist - 0.54);
+    float ang = atan(p.y - heroCenter.y, p.x - heroCenter.x) + t * 0.18;
+    float arcMask = step(0.15, fract(ang * 1.9098));
+    float ring2 = smoothstep(0.003, 0.001, r2) * arcMask;
+    baseCol = mix(baseCol, vec3(0.32, 0.36, 0.30), ring1 * 0.16);
+    baseCol = mix(baseCol, tintAccent.rgb * 0.72, ring2 * 0.35);
+
+    // Subtle topographic contour ripples on Character / Battle screens
+    if (mode > 0.5) {
+      float wave = sin(p.x * 9.0 + cos(p.y * 7.0 + t * 0.4) * 1.8) + cos(p.y * 11.0 - t * 0.3);
+      float contour = smoothstep(0.08, 0.015, abs(fract(wave * 1.35) - 0.5));
+      baseCol = mix(baseCol, vec3(0.45, 0.48, 0.42), contour * 0.12);
+    }
+
+    vec4 tex = texture(cc_spriteTexture, uv0);
+    return vec4(baseCol, 1.0) * tex * color;
+  }
+}%

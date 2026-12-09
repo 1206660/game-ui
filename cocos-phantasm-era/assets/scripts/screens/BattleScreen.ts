@@ -1,0 +1,220 @@
+import { Color, HorizontalTextAlignment, Label, Node, SpriteFrame } from 'cc';
+import { PhantasmGameState } from '../data/PhantasmModels';
+import { AcidShape } from '../ui/AcidShape';
+import {
+  PE_COLORS,
+  PhantasmFonts,
+  attachButton,
+  createChamferCard,
+  createIcon,
+  createLabel,
+  createNode,
+  createRoundedCard,
+  createSprite,
+  showNodeFade,
+} from '../ui/PhantasmUIBuilder';
+
+export interface BattleScreenCallbacks {
+  onSweep: (staminaCost: number, dropQty: number, rewardName: string) => void;
+  onStartSortie: (staminaCost: number, stageIndex: number) => void;
+  onShowNotice: (msg: string) => void;
+  onHover: () => void;
+}
+
+interface StageCardView {
+  root: Node;
+  highlight: Node;
+  lockGroup: Node;
+  statusLbl: Label;
+  codeLbl: Label;
+  titleLbl: Label;
+  lvLbl: Label;
+  dropLbl: Label;
+}
+
+/**
+ * Battle / Investigation screen matching BV1hjkxz1EM8 f_23.5.png:
+ * Left 5 category tabs (经验调查, 药品调查 双倍掉落, 金币调查, 晋升调查, 水晶调查);
+ * Right sci-fi lab banner, EP 01..EP 05 cards (with locked state), bottom dark THEEND action bar (战术扫荡 / 准备战斗).
+ */
+export class BattleScreen {
+  public readonly root: Node;
+  private _state: PhantasmGameState;
+  private _catHighlights: Node[] = [];
+  private _bannerTitleLbl!: Label;
+  private _bannerTagLbl!: Label;
+  private _bannerSubLbl!: Label;
+  private _dropSummaryLbl!: Label;
+  private _sweepCostLbl!: Label;
+  private _battleCostLbl!: Label;
+  private _stageCards: StageCardView[] = [];
+
+  constructor(
+    parent: Node,
+    state: PhantasmGameState,
+    fonts: PhantasmFonts,
+    artMap: Map<string, SpriteFrame>,
+    cb: BattleScreenCallbacks,
+  ) {
+    this._state = state;
+    this.root = createNode('BattleScreen', parent, 0, 0, 1920, 1080);
+
+    // 1. LEFT CATEGORY TABS (x = -736, y = -22, w = 352, h = 860)
+    const leftList = createChamferCard('BattleCategoryList', this.root, -736, -22, 352, 860, PE_COLORS.cardDark, PE_COLORS.borderDark, 20, 16);
+    createLabel(leftList, 'OPERATION // 战术调查', 0, 392, 310, 30, 18, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.CENTER, true);
+
+    for (let i = 0; i < state.battleCategories.length; i++) {
+      const cat = state.battleCategories[i];
+      const cy = 272 - i * 132;
+      const item = createChamferCard(`Cat_${i}`, leftList, 0, cy, 316, 110, new Color(26, 29, 26, 244), new Color(68, 72, 64, 200), 14, 10);
+      const hi = createRoundedCard(`CatHi_${i}`, item, 0, 0, 316, 110, 10, new Color(199, 224, 9, 44), PE_COLORS.lime);
+      this._catHighlights.push(hi);
+
+      const tagBg = createRoundedCard(`CatTag_${i}`, item, -82, 26, 114, 24, 6, i === 1 ? PE_COLORS.lime : new Color(56, 62, 52, 255));
+      createLabel(tagBg, cat.tag, 0, 0, 108, 22, 13, i === 1 ? PE_COLORS.textDark : PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
+      createLabel(item, cat.title, -14, -14, 240, 36, 26, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.LEFT, true);
+
+      attachButton(
+        item,
+        () => {
+          this._state.selectedBattleCategoryIndex = i;
+          this._state.selectedStageIndex = 0;
+          this.refresh();
+          cb.onShowNotice(`切换调查区域：「${cat.title}」`);
+        },
+        cb.onHover,
+      );
+    }
+
+    // 2. RIGHT STAGE PANEL (x = 186, y = -22, w = 1432, h = 860)
+    const rightPanel = createChamferCard('BattleRightPanel', this.root, 186, -22, 1432, 860, PE_COLORS.cardWhite, PE_COLORS.borderSoft, 28, 22);
+
+    // 2a. Top Lab Stage Banner
+    const bannerFrame = createChamferCard('StageBannerFrame', rightPanel, 0, 244, 1384, 336, PE_COLORS.cardDark, PE_COLORS.borderDark, 22, 16);
+    createSprite('LabBgSprite', bannerFrame, artMap.get('bg_stage_lab') ?? null, 180, 0, 1020, 330, new Color(255, 255, 255, 228));
+    createRoundedCard('BannerLeftScrim', bannerFrame, -370, 0, 640, 332, 8, new Color(14, 16, 15, 236));
+    const tri = createNode('BannerTriBar', bannerFrame, -520, 154, 240, 8);
+    tri.addComponent(AcidShape).drawTriColorBar(240, 8);
+
+    const bannerTagPill = createRoundedCard('BannerTagPill', bannerFrame, -562, 104, 134, 34, 8, PE_COLORS.lime);
+    this._bannerTagLbl = createLabel(bannerTagPill, '双倍掉落', 0, 0, 126, 26, 17, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
+    this._bannerTitleLbl = createLabel(bannerFrame, '药品调查', -420, 34, 420, 74, 58, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.LEFT, true);
+    this._bannerSubLbl = createLabel(bannerFrame, '', -340, -48, 580, 36, 19, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.LEFT);
+
+    const bSlashes = createNode('BannerSlashes', bannerFrame, -530, -118, 220, 22);
+    bSlashes.addComponent(AcidShape).drawDiagonalSlashes(220, 22, 9, PE_COLORS.lime, 4, 16);
+
+    // 2b. EP 01 .. EP 05 Horizontal Stage Selector Row (y = -76)
+    for (let s = 0; s < 5; s++) {
+      const sx = -548 + s * 274;
+      const card = createChamferCard(`StageCard_${s}`, rightPanel, sx, -76, 254, 244, Color.WHITE, PE_COLORS.borderSoft, 18, 14);
+      const hi = createRoundedCard(`StageHi_${s}`, card, 0, 0, 254, 244, 14, new Color(199, 224, 9, 32), PE_COLORS.lime);
+
+      const codeBg = createRoundedCard(`CodeBg_${s}`, card, -54, 82, 112, 34, 8, PE_COLORS.cardDark);
+      const codeLbl = createLabel(codeBg, `EP 0${s + 1}`, 0, 0, 102, 26, 19, PE_COLORS.limeBright, fonts.sans, HorizontalTextAlignment.CENTER, true);
+      const statusLbl = createLabel(card, '已通关', 64, 82, 96, 26, 14, PE_COLORS.textMuted, fonts.sans, HorizontalTextAlignment.RIGHT, true);
+      const titleLbl = createLabel(card, '第一实验室', 0, 18, 220, 38, 26, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
+      const lvLbl = createLabel(card, '推荐 LV.50', 0, -24, 220, 26, 16, PE_COLORS.textMuted, fonts.sans);
+      const dropLbl = createLabel(card, '掉落 ×90', 0, -68, 220, 30, 19, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
+
+      const lockGroup = createRoundedCard(`LockMask_${s}`, card, 0, 0, 254, 244, 14, new Color(24, 26, 24, 252), new Color(70, 74, 68, 255));
+      createIcon(lockGroup, 'lock', 0, 22, 42, PE_COLORS.limePale);
+      createLabel(lockGroup, `EP 0${s + 1}`, 0, -34, 180, 30, 22, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
+      createLabel(lockGroup, '前置通关解锁', 0, -68, 200, 24, 15, PE_COLORS.textMuted, fonts.sans);
+
+      this._stageCards.push({ root: card, highlight: hi, lockGroup, statusLbl, codeLbl, titleLbl, lvLbl, dropLbl });
+
+      attachButton(
+        card,
+        () => {
+          const cat = this._state.battleCategories[this._state.selectedBattleCategoryIndex];
+          const st = cat.stages[s];
+          if (!st.unlocked) {
+            cb.onShowNotice(`关卡 ${st.code} 尚未解锁，请先通关前置关卡！`);
+            return;
+          }
+          this._state.selectedStageIndex = s;
+          this.refresh();
+        },
+        cb.onHover,
+      );
+    }
+
+    // 2c. Bottom Dark "THEEND" Action Bar (y = -342)
+    const bottomBar = createChamferCard('BattleBottomBar', rightPanel, 0, -342, 1384, 134, PE_COLORS.cardDark, PE_COLORS.borderDark, 18, 14);
+    createLabel(bottomBar, 'THEEND', -538, 26, 260, 42, 32, new Color(68, 74, 60, 190), fonts.serifBold, HorizontalTextAlignment.LEFT, true);
+    this._dropSummaryLbl = createLabel(bottomBar, '预期掉落：90 活性稳定剂', -368, -22, 600, 38, 26, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.LEFT, true);
+
+    const sweepBtn = createChamferCard('BtnSweep', bottomBar, 162, 0, 296, 82, new Color(46, 50, 46, 255), PE_COLORS.borderSoft, 14, 10);
+    createLabel(sweepBtn, '战术扫荡', -40, 0, 160, 42, 27, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
+    createIcon(sweepBtn, 'lightning', 64, 0, 22, PE_COLORS.lime);
+    this._sweepCostLbl = createLabel(sweepBtn, '60', 100, 0, 56, 32, 23, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.LEFT, true);
+    attachButton(
+      sweepBtn,
+      () => {
+        const cat = this._state.battleCategories[this._state.selectedBattleCategoryIndex];
+        const st = cat.stages[this._state.selectedStageIndex];
+        cb.onSweep(st.sweepCost, st.dropQty, cat.rewardName);
+        this.refresh();
+      },
+      cb.onHover,
+    );
+
+    const battleBtn = createChamferCard('BtnBattle', bottomBar, 504, 0, 336, 82, PE_COLORS.lime, new Color(138, 160, 5, 255), 14, 10);
+    createLabel(battleBtn, '准备战斗', -44, 0, 170, 42, 28, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
+    createIcon(battleBtn, 'lightning', 62, 0, 22, PE_COLORS.textDark);
+    this._battleCostLbl = createLabel(battleBtn, '10', 98, 0, 56, 32, 23, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.LEFT, true);
+    const slashesB = createNode('BattleSlashes', battleBtn, -142, 0, 28, 24);
+    slashesB.addComponent(AcidShape).drawDiagonalSlashes(28, 24, 3, PE_COLORS.textDark, 3, 7);
+    attachButton(
+      battleBtn,
+      () => {
+        const cat = this._state.battleCategories[this._state.selectedBattleCategoryIndex];
+        const idx = this._state.selectedStageIndex;
+        const st = cat.stages[idx];
+        cb.onStartSortie(st.battleCost, idx);
+        this.refresh();
+      },
+      cb.onHover,
+    );
+
+    this.refresh();
+  }
+
+  public refresh(): void {
+    const cat = this._state.battleCategories[this._state.selectedBattleCategoryIndex];
+    this._bannerTitleLbl.string = cat.title;
+    this._bannerTagLbl.string = cat.tag;
+    this._bannerSubLbl.string = cat.subtitle;
+
+    for (let i = 0; i < this._catHighlights.length; i++) {
+      this._catHighlights[i].active = i === this._state.selectedBattleCategoryIndex;
+    }
+
+    const activeStage = cat.stages[this._state.selectedStageIndex] ?? cat.stages[0];
+    this._dropSummaryLbl.string = `预期掉落：${activeStage.dropQty} ${cat.rewardName}`;
+    this._sweepCostLbl.string = `${activeStage.sweepCost}`;
+    this._battleCostLbl.string = `${activeStage.battleCost}`;
+
+    for (let s = 0; s < this._stageCards.length; s++) {
+      const st = cat.stages[s];
+      const view = this._stageCards[s];
+      view.codeLbl.string = st.code;
+      view.titleLbl.string = st.title;
+      view.lvLbl.string = `推荐 LV.${st.recommendedLv}`;
+      view.dropLbl.string = `掉落 ×${st.dropQty}`;
+      view.statusLbl.string = st.cleared ? '★ 已通关' : '已解锁';
+      view.lockGroup.active = !st.unlocked;
+      view.highlight.active = s === this._state.selectedStageIndex && st.unlocked;
+    }
+  }
+
+  public show(): void {
+    this.refresh();
+    showNodeFade(this.root, 0.2);
+  }
+
+  public hide(): void {
+    this.root.active = false;
+  }
+}

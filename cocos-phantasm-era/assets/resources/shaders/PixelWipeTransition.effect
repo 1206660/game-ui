@@ -1,0 +1,123 @@
+CCEffect %{
+  techniques:
+  - passes:
+    - vert: sprite-vs:vert
+      frag: sprite-fs:frag
+      depthStencilState:
+        depthTest: false
+        depthWrite: false
+      blendState:
+        targets:
+        - blend: true
+          blendSrc: src_alpha
+          blendDst: one_minus_src_alpha
+          blendDstAlpha: one_minus_src_alpha
+      rasterizerState:
+        cullMode: none
+      properties:
+        colorDark: { value: [0.039, 0.043, 0.039, 1.0], editor: { type: color } }
+        colorLight: { value: [0.945, 0.953, 0.922, 1.0], editor: { type: color } }
+        colorAccent: { value: [0.780, 0.878, 0.035, 1.0], editor: { type: color } }
+        wipeParams: { value: [0.0, 26.0, 14.625, 0.0] }
+}%
+
+CCProgram sprite-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+
+  in vec3 a_position;
+  in vec2 a_texCoord;
+  in vec4 a_color;
+
+  out vec4 color;
+  out vec2 uv0;
+
+  vec4 vert () {
+    vec4 pos = vec4(a_position, 1.0);
+    pos = cc_matViewProj * pos;
+    uv0 = a_texCoord;
+    color = a_color;
+    return pos;
+  }
+}%
+
+CCProgram sprite-fs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+
+  in vec4 color;
+  in vec2 uv0;
+
+  #pragma builtin(local)
+  layout(set = 2, binding = 12) uniform sampler2D cc_spriteTexture;
+
+  uniform WipeParams {
+    vec4 colorDark;
+    vec4 colorLight;
+    vec4 colorAccent;
+    vec4 wipeParams;
+  };
+
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  vec4 frag () {
+    float progress = wipeParams.x; // 0..1 sweep in, 1..2 sweep out
+    vec2 grid = max(wipeParams.yz, vec2(4.0, 4.0));
+
+    vec2 cell = floor(uv0 * grid);
+    vec2 cellUv = fract(uv0 * grid);
+    float rnd = hash12(cell);
+
+    // Diagonal wave from top-right to bottom-left matching BV1hjkxz1EM8 f_10.0
+    float diag = ((1.0 - uv0.x) * 0.68 + (1.0 - uv0.y) * 0.32);
+    float jitter = (rnd - 0.5) * 0.24;
+    float threshold = diag * 0.72 + 0.14 + jitter;
+
+    float covered = 0.0;
+    float edgeBand = 0.0;
+    if (progress <= 1.0) {
+      float p = progress * 1.15 - 0.05;
+      covered = step(threshold, p);
+      edgeBand = smoothstep(0.0, 0.14, p - threshold) * (1.0 - smoothstep(0.14, 0.30, p - threshold));
+    } else {
+      float p = (progress - 1.0) * 1.15 - 0.05;
+      covered = 1.0 - step(threshold, p);
+      edgeBand = smoothstep(0.0, 0.14, threshold - p) * (1.0 - smoothstep(0.14, 0.30, threshold - p));
+    }
+
+    if (covered < 0.5) {
+      discard;
+    }
+
+    // Choose block tone: alternating crisp white, mid charcoal, deep obsidian, rare acid-lime
+    vec3 tileCol = colorDark.rgb;
+    vec3 dotCol = colorLight.rgb;
+    if (rnd > 0.76) {
+      tileCol = colorLight.rgb;
+      dotCol = colorDark.rgb;
+    } else if (rnd > 0.52) {
+      tileCol = vec3(0.24, 0.25, 0.23);
+      dotCol = colorLight.rgb;
+    } else if (rnd < 0.08 && edgeBand > 0.2) {
+      tileCol = colorAccent.rgb;
+      dotCol = colorDark.rgb;
+    }
+
+    // Inner centered square dot characteristic of f_10.0 pixel wipe
+    vec2 dCenter = abs(cellUv - 0.5);
+    float dotHalf = mix(0.14, 0.09, step(0.65, rnd));
+    float isDot = step(dCenter.x, dotHalf) * step(dCenter.y, dotHalf);
+
+    // Hairline checkerboard seam
+    float seam = step(0.485, max(dCenter.x, dCenter.y));
+    vec3 finalRgb = mix(tileCol, dotCol, isDot * 0.92);
+    finalRgb = mix(finalRgb, tileCol * 0.72, seam * 0.45);
+
+    vec4 tex = texture(cc_spriteTexture, uv0);
+    return vec4(finalRgb, 1.0) * tex * color;
+  }
+}%

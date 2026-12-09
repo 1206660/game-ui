@@ -59,3 +59,11 @@ crashlytics-build.properties
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Cocos Creator (Phantasm Era)
+cocos-phantasm-era/library/
+cocos-phantasm-era/temp/
+cocos-phantasm-era/local/
+cocos-phantasm-era/build/
+cocos-phantasm-era/profiles/
+cocos-phantasm-era/node_modules/
