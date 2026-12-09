@@ -15,10 +15,10 @@ CCEffect %{
       rasterizerState:
         cullMode: none
       properties:
-        colorDark: { value: [0.039, 0.043, 0.039, 1.0], editor: { type: color } }
-        colorLight: { value: [0.945, 0.953, 0.922, 1.0], editor: { type: color } }
-        colorAccent: { value: [0.780, 0.878, 0.035, 1.0], editor: { type: color } }
-        wipeParams: { value: [0.0, 26.0, 14.625, 0.0] }
+        colorDark: { value: [0.031, 0.035, 0.031, 1.0], editor: { type: color } }
+        colorLight: { value: [0.975, 0.985, 0.960, 1.0], editor: { type: color } }
+        colorAccent: { value: [0.800, 0.900, 0.050, 1.0], editor: { type: color } }
+        wipeParams: { value: [0.0, 16.0, 9.0, 0.0] }
 }%
 
 CCProgram sprite-vs %{
@@ -65,59 +65,79 @@ CCProgram sprite-fs %{
   }
 
   vec4 frag () {
-    float progress = wipeParams.x; // 0..1 sweep in, 1..2 sweep out
-    vec2 grid = max(wipeParams.yz, vec2(4.0, 4.0));
+    float progress = wipeParams.x;
+    float mode = wipeParams.w;
+    vec4 tex = texture(cc_spriteTexture, uv0) * color;
 
+    // Mode 1: Title -> Lobby bright white flash (0..1) + Large 7x4 white mosaic dissolve (1..2)
+    if (mode > 0.5 && mode < 1.5) {
+      if (progress <= 1.0) {
+        float alpha = smoothstep(0.0, 0.68, progress);
+        vec3 flashCol = mix(colorLight.rgb, vec3(1.0), smoothstep(0.3, 1.0, progress));
+        return vec4(flashCol, alpha) * tex;
+      } else {
+        vec2 bigGrid = vec2(7.0, 4.0);
+        vec2 cell = floor(uv0 * bigGrid);
+        float rnd = hash12(cell);
+        float radial = length(uv0 - vec2(0.5, 0.5)) * 0.35;
+        float thresh = rnd * 0.72 + (1.0 - radial) * 0.25;
+        float p = (progress - 1.0) * 1.18 - 0.04;
+        if (p >= thresh) {
+          discard;
+        }
+        float shade = mix(0.88, 1.0, hash12(cell + vec2(3.1, 7.7)));
+        return vec4(vec3(shade), 1.0) * tex;
+      }
+    }
+
+    // Mode 2: Return to Lobby kinetic horizontal light-streak flash
+    if (mode >= 1.5) {
+      float env = sin(clamp(progress * 0.5, 0.0, 1.0) * 3.1415926);
+      float yBand = floor(uv0.y * 56.0);
+      float streakRnd = hash12(vec2(yBand, 11.0));
+      float streak = smoothstep(0.25, 0.95, streakRnd) * 0.35;
+      vec3 streakCol = mix(vec3(0.95, 0.96, 0.91), colorAccent.rgb, streak * 0.35);
+      float a = clamp(env * (0.88 + streak), 0.0, 1.0);
+      if (a < 0.02) discard;
+      return vec4(streakCol, a) * tex;
+    }
+
+    // Mode 0: Chunky Diagonal Black/White Pixel Wave (bottom-left to top-right matching BV1hjkxz1EM8)
+    vec2 grid = max(wipeParams.yz, vec2(8.0, 5.0));
     vec2 cell = floor(uv0 * grid);
     vec2 cellUv = fract(uv0 * grid);
     float rnd = hash12(cell);
 
-    // Diagonal wave from top-right to bottom-left matching BV1hjkxz1EM8 f_10.0
-    float diag = ((1.0 - uv0.x) * 0.68 + (1.0 - uv0.y) * 0.32);
-    float jitter = (rnd - 0.5) * 0.24;
-    float threshold = diag * 0.72 + 0.14 + jitter;
+    float diag = uv0.x * 0.56 + uv0.y * 0.44;
+    float threshold = diag * 0.74 + 0.06 + (rnd - 0.5) * 0.24;
 
     float covered = 0.0;
     float edgeBand = 0.0;
     if (progress <= 1.0) {
-      float p = progress * 1.15 - 0.05;
+      float p = progress * 1.24 - 0.08;
       covered = step(threshold, p);
-      edgeBand = smoothstep(0.0, 0.14, p - threshold) * (1.0 - smoothstep(0.14, 0.30, p - threshold));
+      edgeBand = smoothstep(0.0, 0.08, p - threshold) * (1.0 - smoothstep(0.12, 0.28, p - threshold));
     } else {
-      float p = (progress - 1.0) * 1.15 - 0.05;
+      float p = (progress - 1.0) * 1.24 - 0.08;
       covered = 1.0 - step(threshold, p);
-      edgeBand = smoothstep(0.0, 0.14, threshold - p) * (1.0 - smoothstep(0.14, 0.30, threshold - p));
+      edgeBand = smoothstep(0.0, 0.08, threshold - p) * (1.0 - smoothstep(0.12, 0.28, threshold - p));
     }
 
     if (covered < 0.5) {
       discard;
     }
 
-    // Choose block tone: alternating crisp white, mid charcoal, deep obsidian, rare acid-lime
+    // Crisp leading white pixel tiles + obsidian core + subtle seam
     vec3 tileCol = colorDark.rgb;
-    vec3 dotCol = colorLight.rgb;
-    if (rnd > 0.76) {
+    if (edgeBand > 0.22 && rnd > 0.32) {
       tileCol = colorLight.rgb;
-      dotCol = colorDark.rgb;
-    } else if (rnd > 0.52) {
-      tileCol = vec3(0.24, 0.25, 0.23);
-      dotCol = colorLight.rgb;
-    } else if (rnd < 0.08 && edgeBand > 0.2) {
+    } else if (edgeBand > 0.35 && rnd < 0.14) {
       tileCol = colorAccent.rgb;
-      dotCol = colorDark.rgb;
     }
-
-    // Inner centered square dot characteristic of f_10.0 pixel wipe
-    vec2 dCenter = abs(cellUv - 0.5);
-    float dotHalf = mix(0.14, 0.09, step(0.65, rnd));
-    float isDot = step(dCenter.x, dotHalf) * step(dCenter.y, dotHalf);
-
-    // Hairline checkerboard seam
-    float seam = step(0.485, max(dCenter.x, dCenter.y));
-    vec3 finalRgb = mix(tileCol, dotCol, isDot * 0.92);
-    finalRgb = mix(finalRgb, tileCol * 0.72, seam * 0.45);
-
-    vec4 tex = texture(cc_spriteTexture, uv0);
-    return vec4(finalRgb, 1.0) * tex * color;
+    vec2 dc = abs(cellUv - 0.5);
+    float isDot = step(dc.x, 0.12) * step(dc.y, 0.12) * step(0.62, edgeBand);
+    vec3 dotCol = mix(colorLight.rgb, colorDark.rgb, step(0.5, dot(tileCol, vec3(0.333))));
+    vec3 finalRgb = mix(tileCol, dotCol, isDot * 0.9);
+    return vec4(finalRgb, 1.0) * tex;
   }
 }%

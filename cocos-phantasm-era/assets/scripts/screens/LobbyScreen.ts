@@ -1,10 +1,12 @@
-import { Color, HorizontalTextAlignment, Label, Node, SpriteFrame, Vec3, tween } from 'cc';
+import { Color, EffectAsset, HorizontalTextAlignment, Label, Node, SpriteFrame, Tween, UIOpacity, Vec3, tween } from 'cc';
 import { PhantasmGameState } from '../data/PhantasmModels';
 import { AcidShape } from '../ui/AcidShape';
 import { RadialProgressRing } from '../ui/RadialProgressRing';
 import {
+  CharacterRevealFX,
   PE_COLORS,
   PhantasmFonts,
+  animatePopIn,
   attachButton,
   createChamferCard,
   createIcon,
@@ -13,7 +15,6 @@ import {
   createRoundedCard,
   createSprite,
   createWrappedLabel,
-  showNodeFade,
 } from '../ui/PhantasmUIBuilder';
 
 export interface LobbyScreenCallbacks {
@@ -27,15 +28,20 @@ export interface LobbyScreenCallbacks {
 }
 
 /**
- * Main Lobby Hub matching BV1hjkxz1EM8 f_8.5.png:
- * Left commander card + promo banner + 3 chamfer nav cards + live chat box;
- * Center breathing cat-ear sniper standee with lime halo ring;
- * Right Bento Grid with circular 37% Battle telemetry ring + quick access tiles.
+ * Main Lobby Hub with staggered entrance choreography, pixel-sparkle hero materialization,
+ * lime promo wipe flash, and spinning 0% -> 37% Battle telemetry ring matching BV1hjkxz1EM8.
  */
 export class LobbyScreen {
   public readonly root: Node;
   private _heroNode: Node;
+  private _heroReveal: CharacterRevealFX;
+  private _haloRing: Node;
+  private _battleRing: RadialProgressRing;
+  private _battlePctLbl: Label;
+  private _promoFlash: Node;
   private _chatLbl!: Label;
+  private _leftStagger: Node[] = [];
+  private _rightStagger: Node[] = [];
   private _state: PhantasmGameState;
 
   constructor(
@@ -43,25 +49,35 @@ export class LobbyScreen {
     state: PhantasmGameState,
     fonts: PhantasmFonts,
     artMap: Map<string, SpriteFrame>,
+    revealEffect: EffectAsset | null,
     cb: LobbyScreenCallbacks,
   ) {
     this._state = state;
     this.root = createNode('LobbyScreen', parent, 0, 0, 1920, 1080);
 
-    // 1. Subtle architectural radial halo behind center standee
-    const haloRing = createNode('LobbyCenterHalo', this.root, -20, 40, 620, 620);
-    haloRing.addComponent(AcidShape).drawRing(295, 2.5, new Color(185, 208, 18, 120));
+    // 0. Subtle THEEND editorial background watermark behind hero
+    createLabel(
+      this.root,
+      'THEEND',
+      -10,
+      36,
+      1180,
+      180,
+      154,
+      new Color(195, 204, 178, 55),
+      fonts.serifBold,
+      HorizontalTextAlignment.CENTER,
+      true,
+    );
 
-    // 2. Center Hero Standee (interactive cat-ear sniper heroine)
+    // 1. Subtle architectural radial halo behind center standee
+    this._haloRing = createNode('LobbyCenterHalo', this.root, -20, 40, 620, 620);
+    this._haloRing.addComponent(AcidShape).drawRing(295, 2.5, new Color(185, 208, 18, 125));
+
+    // 2. Center Hero Standee with CharacterReveal shader materialization
     this._heroNode = createNode('HeroStandee', this.root, -20, -30, 500, 978);
-    createSprite('HeroSprite', this._heroNode, artMap.get('char_lobby_sniper') ?? null, 0, 0, 500, 978);
-    tween(this._heroNode)
-      .repeatForever(
-        tween()
-          .to(2.8, { position: new Vec3(-20, -22, 0), scale: new Vec3(1.01, 1.015, 1) }, { easing: 'sineInOut' })
-          .to(2.8, { position: new Vec3(-20, -30, 0), scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' }),
-      )
-      .start();
+    const heroSp = createSprite('HeroSprite', this._heroNode, artMap.get('char_lobby_sniper') ?? null, 0, 0, 500, 978);
+    this._heroReveal = new CharacterRevealFX(heroSp, revealEffect, 24, 48);
     attachButton(this._heroNode, cb.onTouchHero, undefined, 0.99);
 
     // 3. LEFT COLUMN (x = -675)
@@ -112,8 +128,9 @@ export class LobbyScreen {
       HorizontalTextAlignment.LEFT,
     );
     attachButton(profCard, () => cb.onShowNotice(`指挥官档案：${state.commanderName} (LV.${state.commanderLevel})`), cb.onHover);
+    this._leftStagger.push(profCard);
 
-    // 3b. Event Promo Mini-Banner ("美尼奥斯 UP!!")
+    // 3b. Event Promo Mini-Banner ("美尼奥斯 UP!!") + acid-lime horizontal wipe flash
     const promo = createChamferCard(
       'MiniPromoBanner',
       this.root,
@@ -132,7 +149,10 @@ export class LobbyScreen {
     createLabel(upBadge, '限时概率UP', 0, 0, 100, 22, 14, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
     createLabel(promo, '美尼奥斯 UP!!', -95, -4, 230, 38, 26, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.LEFT, true);
     createLabel(promo, '点击前往限定招募 >>', -95, -38, 230, 24, 15, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.LEFT);
+    this._promoFlash = createRoundedCard('PromoFlash', promo, 0, 0, 470, 132, 10, new Color(210, 238, 16, 230));
+    this._promoFlash.addComponent(UIOpacity).opacity = 0;
     attachButton(promo, cb.onOpenGacha, cb.onHover);
+    this._leftStagger.push(promo);
 
     // 3c. Three Stacked Navigation Cards: 活动公告 / 成就 / 目的点
     const navItems = [
@@ -180,6 +200,7 @@ export class LobbyScreen {
         HorizontalTextAlignment.RIGHT,
       );
       attachButton(card, () => cb.onShowNotice(item.msg), cb.onHover);
+      this._leftStagger.push(card);
     }
 
     // 3d. Live Chat Box ("幻想牛" / "宝多")
@@ -223,8 +244,8 @@ export class LobbyScreen {
       HorizontalTextAlignment.LEFT,
     );
     this.refreshChat();
+    this._leftStagger.push(chatCard);
 
-    // Bottom-left protocol footer
     createLabel(
       this.root,
       'SECTOR ARCHIVE // NEURAL LINK CONNECTED',
@@ -238,8 +259,7 @@ export class LobbyScreen {
       HorizontalTextAlignment.LEFT,
     );
 
-    // 4. RIGHT BENTO GRID (mirrors BV1hjkxz1EM8 f_8.5.png)
-    // 4a. Top Bento Utility Icons (Trophy, ID Card, Gear/Exit)
+    // 4. RIGHT BENTO GRID
     const utilStrip = createRoundedCard(
       'RightUtilStrip',
       this.root,
@@ -262,8 +282,9 @@ export class LobbyScreen {
       attachButton(b, ic.fn, cb.onHover);
     }
     createLabel(utilStrip, 'SYSTEM // MENU', 142, 0, 140, 24, 14, PE_COLORS.textMuted, fonts.sans, HorizontalTextAlignment.RIGHT);
+    this._rightStagger.push(utilStrip);
 
-    // 4b. Row 1 Left: 活动 (x=538, y=274)
+    // 4b. Row 1 Left: 活动
     const actTile = createChamferCard('Bento_Events', this.root, 538, 274, 174, 170, PE_COLORS.cardWhite, PE_COLORS.borderSoft, 18, 12);
     createRoundedCard('ActBadge', actTile, -42, 52, 62, 22, 6, PE_COLORS.lime);
     createLabel(actTile, 'EVENT', -42, 52, 60, 20, 12, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
@@ -271,24 +292,25 @@ export class LobbyScreen {
     createLabel(actTile, '2项进行中', 0, -50, 150, 24, 15, PE_COLORS.textMuted, fonts.sans);
     attachButton(actTile, () => cb.onShowNotice('限时活动「夏夜星巡」与「双倍调查」均已开启！'), cb.onHover);
 
-    // 4c. Row 1 Right: Heroic Circular "战斗 THEEND 37%" Bento Card (x=770, y=236) -> Opens BattleScreen
+    // 4c. Row 1 Right: Heroic Circular "战斗 THEEND 37%" Bento Card
     const battleCard = createChamferCard('Bento_Battle', this.root, 770, 236, 256, 246, PE_COLORS.cardDark, PE_COLORS.lime, 24, 24);
     const ringNode = createNode('BattleRing', battleCard, 0, 10, 210, 210);
-    ringNode.addComponent(RadialProgressRing).configure(84, 12, state.battleProgressPct / 100);
+    this._battleRing = ringNode.addComponent(RadialProgressRing);
+    this._battleRing.configure(84, 12, state.battleProgressPct / 100);
     createLabel(battleCard, 'THEEND', 0, 42, 160, 22, 13, PE_COLORS.limePale, fonts.serifBold, HorizontalTextAlignment.CENTER, true);
     createLabel(battleCard, '战斗', 0, 10, 160, 42, 30, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
-    createLabel(battleCard, `${state.battleProgressPct}%`, 0, -24, 160, 30, 22, PE_COLORS.limeBright, fonts.sans, HorizontalTextAlignment.CENTER, true);
+    this._battlePctLbl = createLabel(battleCard, `${state.battleProgressPct}%`, 0, -24, 160, 30, 22, PE_COLORS.limeBright, fonts.sans, HorizontalTextAlignment.CENTER, true);
     createLabel(battleCard, 'SORTIE // EP 02', 0, -96, 220, 24, 14, PE_COLORS.limePale, fonts.sans);
     attachButton(battleCard, cb.onOpenBattle, cb.onHover);
 
-    // 4d. Row 2 Left: 角色 (x=538, y=118) -> Opens CharacterScreen
+    // 4d. Row 2 Left: 角色
     const charTile = createChamferCard('Bento_Character', this.root, 538, 118, 174, 114, PE_COLORS.lime, PE_COLORS.borderDark, 16, 10);
     createIcon(charTile, 'star4', -48, 22, 22, PE_COLORS.textDark);
     createLabel(charTile, '角色', 8, 8, 120, 42, 28, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
     createLabel(charTile, 'OPERATOR // 4', 0, -28, 150, 22, 13, PE_COLORS.textDark, fonts.sans);
     attachButton(charTile, cb.onOpenCharacter, cb.onHover);
 
-    // 4e. Row 3 Left: 邮件 (x=538, y=-18)
+    // 4e. Row 3 Left: 邮件
     const mailTile = createChamferCard('Bento_Mail', this.root, 538, -18, 174, 132, PE_COLORS.cardWhite, PE_COLORS.borderSoft, 16, 12);
     createIcon(mailTile, 'mail', 0, 24, 30, PE_COLORS.textDark);
     createLabel(mailTile, '邮件', 0, -14, 140, 38, 25, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
@@ -302,7 +324,7 @@ export class LobbyScreen {
       cb.onHover,
     );
 
-    // 4f. Row 3 Right: 招募 (x=770, y=4) -> Opens GachaScreen
+    // 4f. Row 3 Right: 招募
     const gachaTile = createChamferCard('Bento_Gacha', this.root, 770, 4, 256, 176, PE_COLORS.cardDark, PE_COLORS.lime, 20, 14);
     createIcon(gachaTile, 'gacha', -72, 28, 36, PE_COLORS.lime);
     createLabel(gachaTile, '特别招募 UP', 36, 34, 160, 24, 15, PE_COLORS.limePale, fonts.sans);
@@ -311,7 +333,7 @@ export class LobbyScreen {
     slashesG.addComponent(AcidShape).drawDiagonalSlashes(160, 20, 7, PE_COLORS.lime, 3, 14);
     attachButton(gachaTile, cb.onOpenGacha, cb.onHover);
 
-    // 4g. Row 4: 任务 (x=538, y=-168) & 好友 (x=770, y=-168)
+    // 4g. Row 4: 任务 & 好友
     const taskTile = createChamferCard('Bento_Tasks', this.root, 538, -168, 174, 134, PE_COLORS.cardWhite, PE_COLORS.borderSoft, 14, 14);
     createIcon(taskTile, 'task', 0, 24, 28, PE_COLORS.textDark);
     createLabel(taskTile, '任务', 0, -14, 140, 36, 25, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
@@ -324,7 +346,9 @@ export class LobbyScreen {
     createLabel(friendTile, '在线助战：14 位', 0, -34, 210, 24, 15, PE_COLORS.textMuted, fonts.sans);
     attachButton(friendTile, () => cb.onShowNotice('当前共有 14 位好友支援干员在线可用。'), cb.onHover);
 
-    // 4h. Row 5: 商城 / 背包 / 公会 (y = -322)
+    this._rightStagger.push(battleCard, actTile, charTile, gachaTile, mailTile, taskTile, friendTile);
+
+    // 4h. Row 5: 商城 / 背包 / 公会
     const smallTiles: { title: string; icon: 'shop' | 'bag' | 'guild'; x: number; w: number; msg: string }[] = [
       { title: '商城', icon: 'shop', x: 519, w: 136, msg: '军需商城：今日折扣补给箱已刷新。' },
       { title: '背包', icon: 'bag', x: 670, w: 136, msg: '战术仓库：当前持有突破材料 48 类。' },
@@ -335,6 +359,7 @@ export class LobbyScreen {
       createIcon(tile, st.icon, 0, 24, 28, PE_COLORS.lime);
       createLabel(tile, st.title, 0, -24, st.w - 16, 36, 22, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
       attachButton(tile, () => cb.onShowNotice(st.msg), cb.onHover);
+      this._rightStagger.push(tile);
     }
   }
 
@@ -344,11 +369,58 @@ export class LobbyScreen {
   }
 
   public show(): void {
+    this.root.active = true;
     this.refreshChat();
-    showNodeFade(this.root, 0.2);
+
+    const rootOp = this.root.getComponent(UIOpacity) ?? this.root.addComponent(UIOpacity);
+    rootOp.opacity = 255;
+
+    // 1. Hero standee pixel-sparkle materialization + halo pop + idle breathe
+    Tween.stopAllByTarget(this._haloRing);
+    this._haloRing.setScale(new Vec3(0.65, 0.65, 1));
+    tween(this._haloRing).delay(0.1).to(0.55, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+
+    Tween.stopAllByTarget(this._heroNode);
+    this._heroNode.setPosition(new Vec3(-20, -64, 0));
+    this._heroNode.setScale(new Vec3(1.06, 1.06, 1));
+    this._heroReveal.play(0.62, 24, 48);
+    tween(this._heroNode)
+      .to(0.52, { position: new Vec3(-20, -30, 0), scale: new Vec3(1, 1, 1) }, { easing: 'cubicOut' })
+      .call(() => {
+        tween(this._heroNode)
+          .repeatForever(
+            tween()
+              .to(2.8, { position: new Vec3(-20, -22, 0), scale: new Vec3(1.01, 1.015, 1) }, { easing: 'sineInOut' })
+              .to(2.8, { position: new Vec3(-20, -30, 0), scale: new Vec3(1, 1, 1) }, { easing: 'sineInOut' }),
+          )
+          .start();
+      })
+      .start();
+
+    // 2. Left column cascade + bright lime wipe across promo card
+    this._leftStagger.forEach((n, idx) => {
+      animatePopIn(n, 0.08 + idx * 0.065, -72, 0, 0.98, 0.36);
+    });
+
+    const pFlashOp = this._promoFlash.getComponent(UIOpacity)!;
+    Tween.stopAllByTarget(pFlashOp);
+    Tween.stopAllByTarget(this._promoFlash);
+    pFlashOp.opacity = 0;
+    this._promoFlash.setScale(new Vec3(0.1, 1, 1));
+    tween(pFlashOp).delay(0.18).set({ opacity: 245 }).to(0.32, { opacity: 0 }, { easing: 'cubicOut' }).start();
+    tween(this._promoFlash).delay(0.18).to(0.28, { scale: new Vec3(1, 1, 1) }, { easing: 'cubicOut' }).start();
+
+    // 3. Right Bento grid cascade + animated 0% -> target% Battle ring spin-up
+    this._rightStagger.forEach((n, idx) => {
+      animatePopIn(n, 0.1 + idx * 0.045, 56, -12, 0.94, 0.34);
+    });
+    this._battleRing.animateTo(this._state.battleProgressPct / 100, 0.85, (pct) => {
+      this._battlePctLbl.string = `${pct}%`;
+    });
   }
 
   public hide(): void {
+    Tween.stopAllByTarget(this._heroNode);
     this.root.active = false;
   }
 }

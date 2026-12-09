@@ -1,0 +1,93 @@
+CCEffect %{
+  techniques:
+  - passes:
+    - vert: sprite-vs:vert
+      frag: sprite-fs:frag
+      depthStencilState:
+        depthTest: false
+        depthWrite: false
+      blendState:
+        targets:
+        - blend: true
+          blendSrc: src_alpha
+          blendDst: one_minus_src_alpha
+          blendDstAlpha: one_minus_src_alpha
+      rasterizerState:
+        cullMode: none
+      properties:
+        revealParams: { value: [1.0, 0.0, 28.0, 48.0] }
+        glowColor: { value: [0.847, 0.961, 0.078, 1.0], editor: { type: color } }
+}%
+
+CCProgram sprite-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+
+  in vec3 a_position;
+  in vec2 a_texCoord;
+  in vec4 a_color;
+
+  out vec4 color;
+  out vec2 uv0;
+
+  vec4 vert () {
+    vec4 pos = vec4(a_position, 1.0);
+    pos = cc_matViewProj * pos;
+    uv0 = a_texCoord;
+    color = a_color;
+    return pos;
+  }
+}%
+
+CCProgram sprite-fs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+
+  in vec4 color;
+  in vec2 uv0;
+
+  #pragma builtin(local)
+  layout(set = 2, binding = 12) uniform sampler2D cc_spriteTexture;
+
+  uniform RevealParams {
+    vec4 revealParams;
+    vec4 glowColor;
+  };
+
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  vec4 frag () {
+    vec4 tex = texture(cc_spriteTexture, uv0) * color;
+    float p = clamp(revealParams.x, 0.0, 1.0);
+    if (p >= 0.995) {
+      return tex;
+    }
+    if (tex.a < 0.02) {
+      discard;
+    }
+
+    vec2 grid = max(revealParams.zw, vec2(8.0, 8.0));
+    vec2 cell = floor(uv0 * grid);
+    vec2 cellUv = fract(uv0 * grid);
+    float rnd = hash12(cell);
+
+    float distCenter = length(uv0 - vec2(0.5, 0.45));
+    float threshold = distCenter * 0.42 + uv0.y * 0.20 + rnd * 0.38;
+    float wave = p * 1.24 - 0.04;
+
+    if (wave < threshold) {
+      discard;
+    }
+
+    float band = 1.0 - smoothstep(0.0, 0.22, wave - threshold);
+    vec3 energy = mix(glowColor.rgb, vec3(1.0, 1.0, 1.0), step(0.58, rnd));
+    float innerSq = step(abs(cellUv.x - 0.5), 0.34) * step(abs(cellUv.y - 0.5), 0.34);
+    vec3 finalRgb = mix(tex.rgb, energy, band * (0.45 + 0.55 * innerSq));
+    float finalAlpha = tex.a * mix(1.0, 0.96, band);
+    return vec4(finalRgb, finalAlpha);
+  }
+}%

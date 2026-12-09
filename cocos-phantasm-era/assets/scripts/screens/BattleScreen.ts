@@ -1,9 +1,10 @@
-import { Color, HorizontalTextAlignment, Label, Node, SpriteFrame } from 'cc';
+import { Color, HorizontalTextAlignment, Label, Node, SpriteFrame, Tween, UIOpacity, Vec3, tween } from 'cc';
 import { PhantasmGameState } from '../data/PhantasmModels';
 import { AcidShape } from '../ui/AcidShape';
 import {
   PE_COLORS,
   PhantasmFonts,
+  animatePopIn,
   attachButton,
   createChamferCard,
   createIcon,
@@ -11,7 +12,6 @@ import {
   createNode,
   createRoundedCard,
   createSprite,
-  showNodeFade,
 } from '../ui/PhantasmUIBuilder';
 
 export interface BattleScreenCallbacks {
@@ -33,14 +33,17 @@ interface StageCardView {
 }
 
 /**
- * Battle / Investigation screen matching BV1hjkxz1EM8 f_23.5.png:
- * Left 5 category tabs (经验调查, 药品调查 双倍掉落, 金币调查, 晋升调查, 水晶调查);
- * Right sci-fi lab banner, EP 01..EP 05 cards (with locked state), bottom dark THEEND action bar (战术扫荡 / 准备战斗).
+ * Battle / Investigation screen with staggered left categories, wiping lab banner,
+ * wave-pop EP 01..EP 05 cards, and sliding bottom THEEND bar.
  */
 export class BattleScreen {
   public readonly root: Node;
   private _state: PhantasmGameState;
+  private _leftList!: Node;
+  private _catCards: Node[] = [];
   private _catHighlights: Node[] = [];
+  private _bannerFrame!: Node;
+  private _bottomBar!: Node;
   private _bannerTitleLbl!: Label;
   private _bannerTagLbl!: Label;
   private _bannerSubLbl!: Label;
@@ -59,16 +62,17 @@ export class BattleScreen {
     this._state = state;
     this.root = createNode('BattleScreen', parent, 0, 0, 1920, 1080);
 
-    // 1. LEFT CATEGORY TABS (x = -736, y = -22, w = 352, h = 860)
-    const leftList = createChamferCard('BattleCategoryList', this.root, -736, -22, 352, 860, PE_COLORS.cardDark, PE_COLORS.borderDark, 20, 16);
-    createLabel(leftList, 'OPERATION // 战术调查', 0, 392, 310, 30, 18, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.CENTER, true);
+    // 1. LEFT CATEGORY TABS
+    this._leftList = createChamferCard('BattleCategoryList', this.root, -736, -22, 352, 860, PE_COLORS.cardDark, PE_COLORS.borderDark, 20, 16);
+    createLabel(this._leftList, 'OPERATION // 战术调查', 0, 392, 310, 30, 18, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.CENTER, true);
 
     for (let i = 0; i < state.battleCategories.length; i++) {
       const cat = state.battleCategories[i];
       const cy = 272 - i * 132;
-      const item = createChamferCard(`Cat_${i}`, leftList, 0, cy, 316, 110, new Color(26, 29, 26, 244), new Color(68, 72, 64, 200), 14, 10);
+      const item = createChamferCard(`Cat_${i}`, this._leftList, 0, cy, 316, 110, new Color(26, 29, 26, 244), new Color(68, 72, 64, 200), 14, 10);
       const hi = createRoundedCard(`CatHi_${i}`, item, 0, 0, 316, 110, 10, new Color(199, 224, 9, 44), PE_COLORS.lime);
       this._catHighlights.push(hi);
+      this._catCards.push(item);
 
       const tagBg = createRoundedCard(`CatTag_${i}`, item, -82, 26, 114, 24, 6, i === 1 ? PE_COLORS.lime : new Color(56, 62, 52, 255));
       createLabel(tagBg, cat.tag, 0, 0, 108, 22, 13, i === 1 ? PE_COLORS.textDark : PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
@@ -86,25 +90,25 @@ export class BattleScreen {
       );
     }
 
-    // 2. RIGHT STAGE PANEL (x = 186, y = -22, w = 1432, h = 860)
+    // 2. RIGHT STAGE PANEL
     const rightPanel = createChamferCard('BattleRightPanel', this.root, 186, -22, 1432, 860, PE_COLORS.cardWhite, PE_COLORS.borderSoft, 28, 22);
 
     // 2a. Top Lab Stage Banner
-    const bannerFrame = createChamferCard('StageBannerFrame', rightPanel, 0, 244, 1384, 336, PE_COLORS.cardDark, PE_COLORS.borderDark, 22, 16);
-    createSprite('LabBgSprite', bannerFrame, artMap.get('bg_stage_lab') ?? null, 180, 0, 1020, 330, new Color(255, 255, 255, 228));
-    createRoundedCard('BannerLeftScrim', bannerFrame, -370, 0, 640, 332, 8, new Color(14, 16, 15, 236));
-    const tri = createNode('BannerTriBar', bannerFrame, -520, 154, 240, 8);
+    this._bannerFrame = createChamferCard('StageBannerFrame', rightPanel, 0, 244, 1384, 336, PE_COLORS.cardDark, PE_COLORS.borderDark, 22, 16);
+    createSprite('LabBgSprite', this._bannerFrame, artMap.get('bg_stage_lab') ?? null, 180, 0, 1020, 330, new Color(255, 255, 255, 228));
+    createRoundedCard('BannerLeftScrim', this._bannerFrame, -370, 0, 640, 332, 8, new Color(14, 16, 15, 236));
+    const tri = createNode('BannerTriBar', this._bannerFrame, -520, 154, 240, 8);
     tri.addComponent(AcidShape).drawTriColorBar(240, 8);
 
-    const bannerTagPill = createRoundedCard('BannerTagPill', bannerFrame, -562, 104, 134, 34, 8, PE_COLORS.lime);
+    const bannerTagPill = createRoundedCard('BannerTagPill', this._bannerFrame, -562, 104, 134, 34, 8, PE_COLORS.lime);
     this._bannerTagLbl = createLabel(bannerTagPill, '双倍掉落', 0, 0, 126, 26, 17, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
-    this._bannerTitleLbl = createLabel(bannerFrame, '药品调查', -420, 34, 420, 74, 58, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.LEFT, true);
-    this._bannerSubLbl = createLabel(bannerFrame, '', -340, -48, 580, 36, 19, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.LEFT);
+    this._bannerTitleLbl = createLabel(this._bannerFrame, '药品调查', -420, 34, 420, 74, 58, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.LEFT, true);
+    this._bannerSubLbl = createLabel(this._bannerFrame, '', -340, -48, 580, 36, 19, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.LEFT);
 
-    const bSlashes = createNode('BannerSlashes', bannerFrame, -530, -118, 220, 22);
+    const bSlashes = createNode('BannerSlashes', this._bannerFrame, -530, -118, 220, 22);
     bSlashes.addComponent(AcidShape).drawDiagonalSlashes(220, 22, 9, PE_COLORS.lime, 4, 16);
 
-    // 2b. EP 01 .. EP 05 Horizontal Stage Selector Row (y = -76)
+    // 2b. EP 01 .. EP 05 Horizontal Stage Selector Row
     for (let s = 0; s < 5; s++) {
       const sx = -548 + s * 274;
       const card = createChamferCard(`StageCard_${s}`, rightPanel, sx, -76, 254, 244, Color.WHITE, PE_COLORS.borderSoft, 18, 14);
@@ -140,12 +144,12 @@ export class BattleScreen {
       );
     }
 
-    // 2c. Bottom Dark "THEEND" Action Bar (y = -342)
-    const bottomBar = createChamferCard('BattleBottomBar', rightPanel, 0, -342, 1384, 134, PE_COLORS.cardDark, PE_COLORS.borderDark, 18, 14);
-    createLabel(bottomBar, 'THEEND', -538, 26, 260, 42, 32, new Color(68, 74, 60, 190), fonts.serifBold, HorizontalTextAlignment.LEFT, true);
-    this._dropSummaryLbl = createLabel(bottomBar, '预期掉落：90 活性稳定剂', -368, -22, 600, 38, 26, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.LEFT, true);
+    // 2c. Bottom Dark "THEEND" Action Bar
+    this._bottomBar = createChamferCard('BattleBottomBar', rightPanel, 0, -342, 1384, 134, PE_COLORS.cardDark, PE_COLORS.borderDark, 18, 14);
+    createLabel(this._bottomBar, 'THEEND', -538, 26, 260, 42, 32, new Color(68, 74, 60, 190), fonts.serifBold, HorizontalTextAlignment.LEFT, true);
+    this._dropSummaryLbl = createLabel(this._bottomBar, '预期掉落：90 活性稳定剂', -368, -22, 600, 38, 26, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.LEFT, true);
 
-    const sweepBtn = createChamferCard('BtnSweep', bottomBar, 162, 0, 296, 82, new Color(46, 50, 46, 255), PE_COLORS.borderSoft, 14, 10);
+    const sweepBtn = createChamferCard('BtnSweep', this._bottomBar, 162, 0, 296, 82, new Color(46, 50, 46, 255), PE_COLORS.borderSoft, 14, 10);
     createLabel(sweepBtn, '战术扫荡', -40, 0, 160, 42, 27, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
     createIcon(sweepBtn, 'lightning', 64, 0, 22, PE_COLORS.lime);
     this._sweepCostLbl = createLabel(sweepBtn, '60', 100, 0, 56, 32, 23, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.LEFT, true);
@@ -160,7 +164,7 @@ export class BattleScreen {
       cb.onHover,
     );
 
-    const battleBtn = createChamferCard('BtnBattle', bottomBar, 504, 0, 336, 82, PE_COLORS.lime, new Color(138, 160, 5, 255), 14, 10);
+    const battleBtn = createChamferCard('BtnBattle', this._bottomBar, 504, 0, 336, 82, PE_COLORS.lime, new Color(138, 160, 5, 255), 14, 10);
     createLabel(battleBtn, '准备战斗', -44, 0, 170, 42, 28, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
     createIcon(battleBtn, 'lightning', 62, 0, 22, PE_COLORS.textDark);
     this._battleCostLbl = createLabel(battleBtn, '10', 98, 0, 56, 32, 23, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.LEFT, true);
@@ -210,8 +214,24 @@ export class BattleScreen {
   }
 
   public show(): void {
+    this.root.active = true;
+    const op = this.root.getComponent(UIOpacity) ?? this.root.addComponent(UIOpacity);
+    op.opacity = 255;
+
+    animatePopIn(this._leftList, 0.04, -100, 0, 1.0, 0.34);
+    this._catCards.forEach((c, idx) => animatePopIn(c, 0.1 + idx * 0.05, -48, 0, 0.96, 0.28));
+
+    Tween.stopAllByTarget(this._bannerFrame);
+    const bOp = this._bannerFrame.getComponent(UIOpacity) ?? this._bannerFrame.addComponent(UIOpacity);
+    bOp.opacity = 0;
+    this._bannerFrame.setScale(new Vec3(0.92, 1, 1));
+    tween(this._bannerFrame).delay(0.1).to(0.36, { scale: new Vec3(1, 1, 1) }, { easing: 'cubicOut' }).start();
+    tween(bOp).delay(0.1).to(0.28, { opacity: 255 }).start();
+
+    this._stageCards.forEach((sc, idx) => animatePopIn(sc.root, 0.16 + idx * 0.055, 0, -34, 0.94, 0.3));
+    animatePopIn(this._bottomBar, 0.28, 0, -44, 0.98, 0.32);
+
     this.refresh();
-    showNodeFade(this.root, 0.2);
   }
 
   public hide(): void {

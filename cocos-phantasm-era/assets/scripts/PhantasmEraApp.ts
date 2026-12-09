@@ -33,7 +33,8 @@ const { ccclass } = _decorator;
 
 interface PhantasmDebugHandle {
   goTo: (target: PhantasmScreenId | 'exit') => void;
-  setWipeProgress: (p: number) => void;
+  replayBoot: () => void;
+  setWipeProgress: (p: number, mode?: number) => void;
   getState: () => Record<string, unknown>;
 }
 
@@ -54,6 +55,7 @@ export class PhantasmEraApp extends Component {
   private _whiteSf: SpriteFrame | null = null;
   private _backdropMat: Material | null = null;
   private _wipeMat: Material | null = null;
+  private _revealEffect: EffectAsset | null = null;
   private _backdropNode!: Node;
   private _wipeNode!: Node;
 
@@ -73,7 +75,9 @@ export class PhantasmEraApp extends Component {
   private _currentScreen: PhantasmScreenId = 'title';
   private _elapsed = 0;
   private _wipeProgress = 0;
-  private _wipeMode: 'idle' | 'in' | 'out' | 'manual' = 'idle';
+  private _wipeStyleMode = 0;
+  private _wipeMode: 'idle' | 'in' | 'hold' | 'out' | 'manual' = 'idle';
+  private _wipeHoldTimer = 0;
   private _pendingScreen: PhantasmScreenId | null = null;
   private _ready = false;
 
@@ -153,6 +157,14 @@ export class PhantasmEraApp extends Component {
       }
       done();
     });
+
+    pending++;
+    resources.load('shaders/CharacterReveal', EffectAsset, (_e, ea) => {
+      if (ea) {
+        this._revealEffect = ea;
+      }
+      done();
+    });
   }
 
   private buildSceneGraph(): void {
@@ -183,7 +195,7 @@ export class PhantasmEraApp extends Component {
       onHover,
     });
 
-    this._lobbyScreen = new LobbyScreen(screenLayer, this._state, this._fonts, this._artMap, {
+    this._lobbyScreen = new LobbyScreen(screenLayer, this._state, this._fonts, this._artMap, this._revealEffect, {
       onOpenCharacter: () => {
         this._audio.playSfx('click');
         this.transitionTo('character');
@@ -212,7 +224,7 @@ export class PhantasmEraApp extends Component {
       onHover,
     });
 
-    this._characterScreen = new CharacterScreen(screenLayer, this._state, this._fonts, this._artMap, {
+    this._characterScreen = new CharacterScreen(screenLayer, this._state, this._fonts, this._artMap, this._revealEffect, {
       onLevelUp: () => {
         this._audio.playSfx('levelup');
         const ch = this._state.characters[this._state.selectedCharIndex];
@@ -230,7 +242,7 @@ export class PhantasmEraApp extends Component {
       onHover,
     });
 
-    this._gachaScreen = new GachaScreen(screenLayer, this._state, this._fonts, this._artMap, {
+    this._gachaScreen = new GachaScreen(screenLayer, this._state, this._fonts, this._artMap, this._revealEffect, {
       onPull: (count, cost) => {
         this._audio.playSfx('gacha');
         if (this._state.crystals < cost) {
@@ -355,11 +367,9 @@ export class PhantasmEraApp extends Component {
     }
     this._wipeNode.active = false;
 
-    // Initialize at TitleScreen
     this.applyScreenImmediate('title');
     this._ready = true;
 
-    // Expose deterministic verification handle
     window.__phantasm = {
       goTo: (target) => {
         if (target === 'exit') {
@@ -374,13 +384,20 @@ export class PhantasmEraApp extends Component {
         this._wipeNode.active = false;
         this.applyScreenImmediate(target);
       },
-      setWipeProgress: (p: number) => {
+      replayBoot: () => {
+        this._exitModal.hide();
+        this._wipeMode = 'idle';
+        this._wipeNode.active = false;
+        this.applyScreenImmediate('title');
+      },
+      setWipeProgress: (p: number, mode: number = 0) => {
         if (p <= 0 || p >= 2) {
           this._wipeMode = 'idle';
           this._wipeNode.active = false;
         } else {
           this._wipeMode = 'manual';
           this._wipeProgress = p;
+          this._wipeStyleMode = mode;
           this._wipeNode.active = true;
           this.syncWipeUniform();
         }
@@ -398,9 +415,23 @@ export class PhantasmEraApp extends Component {
   }
 
   private transitionTo(target: PhantasmScreenId): void {
-    if (this._wipeMode === 'in' || this._wipeMode === 'out') return;
+    if (this._wipeMode === 'in' || this._wipeMode === 'hold' || this._wipeMode === 'out') return;
+
+    // Pick exact transition shader mode matching BV1hjkxz1EM8:
+    // 1.0 = Title->Lobby white bloom + big white mosaic shatter
+    // 2.0 = Sub-screen -> Lobby fast horizontal kinetic light streaks
+    // 0.0 = Lobby -> Character / Gacha / Battle / Title heavy black/white pixel block wave
+    if (this._currentScreen === 'title' && target === 'lobby') {
+      this._wipeStyleMode = 1;
+    } else if (target === 'lobby' && this._currentScreen !== 'title') {
+      this._wipeStyleMode = 2;
+    } else {
+      this._wipeStyleMode = 0;
+    }
+
     this._pendingScreen = target;
     this._wipeProgress = 0;
+    this._wipeHoldTimer = 0;
     this._wipeMode = 'in';
     this._wipeNode.active = true;
     this._audio.playSfx('wipe');
@@ -464,7 +495,7 @@ export class PhantasmEraApp extends Component {
 
   private syncWipeUniform(): void {
     if (!this._wipeMat) return;
-    this._wipeMat.setProperty('wipeParams', new Vec4(this._wipeProgress, 26.0, 14.625, 0.0));
+    this._wipeMat.setProperty('wipeParams', new Vec4(this._wipeProgress, 16.0, 9.0, this._wipeStyleMode));
   }
 
   protected update(dt: number): void {
@@ -479,18 +510,30 @@ export class PhantasmEraApp extends Component {
     }
 
     if (this._wipeMode === 'in') {
-      this._wipeProgress += dt * 3.8;
+      const speed = this._wipeStyleMode === 1 ? 2.6 : this._wipeStyleMode === 2 ? 4.2 : 3.2;
+      this._wipeProgress += dt * speed;
       if (this._wipeProgress >= 1.0) {
         this._wipeProgress = 1.0;
         if (this._pendingScreen) {
           this.applyScreenImmediate(this._pendingScreen);
           this._pendingScreen = null;
         }
-        this._wipeMode = 'out';
+        if (this._wipeStyleMode === 0) {
+          this._wipeMode = 'hold';
+          this._wipeHoldTimer = 0.11;
+        } else {
+          this._wipeMode = 'out';
+        }
       }
       this.syncWipeUniform();
+    } else if (this._wipeMode === 'hold') {
+      this._wipeHoldTimer -= dt;
+      if (this._wipeHoldTimer <= 0) {
+        this._wipeMode = 'out';
+      }
     } else if (this._wipeMode === 'out') {
-      this._wipeProgress += dt * 3.5;
+      const speed = this._wipeStyleMode === 1 ? 2.1 : this._wipeStyleMode === 2 ? 4.2 : 3.4;
+      this._wipeProgress += dt * speed;
       if (this._wipeProgress >= 2.0) {
         this._wipeProgress = 0;
         this._wipeMode = 'idle';

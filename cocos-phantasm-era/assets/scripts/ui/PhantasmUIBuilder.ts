@@ -1,10 +1,12 @@
 import {
   Button,
   Color,
+  EffectAsset,
   Font,
   HorizontalTextAlignment,
   Label,
   Layers,
+  Material,
   Node,
   Sprite,
   SpriteFrame,
@@ -12,6 +14,7 @@ import {
   UIOpacity,
   UITransform,
   Vec3,
+  Vec4,
   VerticalTextAlignment,
   tween,
 } from 'cc';
@@ -249,4 +252,116 @@ export function showNodeFade(node: Node, duration = 0.22): void {
   Tween.stopAllByTarget(op);
   op.opacity = 0;
   tween(op).to(duration, { opacity: 255 }).start();
+}
+
+interface StoredAnimNode extends Node {
+  __basePos?: Vec3;
+}
+
+/**
+ * Staggered slide/pop entrance that always restores from the widget's canonical position
+ * so repeated transitions never drift.
+ */
+export function animatePopIn(
+  node: Node,
+  delay: number = 0,
+  offsetX: number = 0,
+  offsetY: number = 0,
+  fromScale: number = 1.0,
+  duration: number = 0.34,
+): void {
+  const sn = node as StoredAnimNode;
+  if (!sn.__basePos) {
+    sn.__basePos = node.position.clone();
+  }
+  const base = sn.__basePos;
+  const op = node.getComponent(UIOpacity) ?? node.addComponent(UIOpacity);
+
+  Tween.stopAllByTarget(node);
+  Tween.stopAllByTarget(op);
+
+  node.setPosition(base.x + offsetX, base.y + offsetY, base.z);
+  node.setScale(new Vec3(fromScale, fromScale, 1));
+  op.opacity = 0;
+
+  const easing = fromScale < 0.96 ? 'backOut' : 'cubicOut';
+  tween(node)
+    .delay(delay)
+    .to(duration, { position: base.clone(), scale: new Vec3(1, 1, 1) }, { easing })
+    .start();
+
+  tween(op)
+    .delay(delay)
+    .to(Math.min(duration, 0.24), { opacity: 255 }, { easing: 'cubicOut' })
+    .start();
+}
+
+/**
+ * Rolls numeric Label values from 0 -> targetVal smoothly on panel entrance.
+ */
+export function animateCountUp(
+  lbl: Label,
+  targetVal: number,
+  duration: number = 0.55,
+  delay: number = 0,
+  prefix: string = '',
+  suffix: string = '',
+): void {
+  const counter = { v: 0 };
+  lbl.string = `${prefix}0${suffix}`;
+  tween(counter)
+    .delay(delay)
+    .to(
+      duration,
+      { v: targetVal },
+      {
+        easing: 'cubicOut',
+        onUpdate: () => {
+          lbl.string = `${prefix}${Math.round(counter.v)}${suffix}`;
+        },
+      },
+    )
+    .call(() => {
+      lbl.string = `${prefix}${targetVal}${suffix}`;
+    })
+    .start();
+}
+
+/**
+ * Binds CharacterReveal.effect to a Sprite and triggers a 0 -> 1 pixel-sparkle materialization.
+ */
+export class CharacterRevealFX {
+  private _mat: Material | null = null;
+  private _anim = { p: 1.0 };
+
+  constructor(sprite: Sprite, effectAsset: EffectAsset | null, gridCols = 28, gridRows = 48) {
+    if (effectAsset) {
+      this._mat = new Material();
+      this._mat.initialize({ effectAsset });
+      this._mat.setProperty('revealParams', new Vec4(1.0, 0.0, gridCols, gridRows));
+      sprite.customMaterial = this._mat;
+    }
+  }
+
+  public play(duration: number = 0.58, gridCols = 28, gridRows = 48): void {
+    if (!this._mat) return;
+    Tween.stopAllByTarget(this._anim);
+    this._anim.p = 0.0;
+    this._mat.setProperty('revealParams', new Vec4(0.0, 0.0, gridCols, gridRows));
+    tween(this._anim)
+      .to(
+        duration,
+        { p: 1.0 },
+        {
+          easing: 'cubicOut',
+          onUpdate: () => {
+            this._mat?.setProperty('revealParams', new Vec4(this._anim.p, this._anim.p * 2.0, gridCols, gridRows));
+          },
+        },
+      )
+      .call(() => {
+        this._mat?.setProperty('revealParams', new Vec4(1.0, 0.0, gridCols, gridRows));
+      })
+      .start();
+  }
 }

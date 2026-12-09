@@ -1,24 +1,53 @@
-import { _decorator, Color, Component, Graphics, UITransform } from 'cc';
+import { _decorator, Color, Component, Graphics, Tween, UITransform, tween } from 'cc';
 
 const { ccclass } = _decorator;
 
 /**
  * Animated circular telemetry ring for Lobby "战斗 37%" bento tile.
+ * Supports smooth 0% -> target% spin-in animation on Lobby reveal.
  */
 @ccclass('RadialProgressRing')
 export class RadialProgressRing extends Component {
   private _radius: number = 94;
   private _thickness: number = 14;
-  private _progress: number = 0.37;
+  private _targetProgress: number = 0.37;
+  private _displayProgress: number = 0.37;
   private _phase: number = 0;
 
   public configure(radius: number, thickness: number, progress: number): void {
     this._radius = radius;
     this._thickness = thickness;
-    this._progress = progress;
+    this._targetProgress = progress;
+    this._displayProgress = progress;
     const ut = this.getComponent(UITransform) ?? this.addComponent(UITransform);
     ut.setContentSize(radius * 2 + 40, radius * 2 + 40);
     this.redraw();
+  }
+
+  public animateTo(targetProgress: number, duration: number = 0.85, onTick?: (pct: number) => void): void {
+    this._targetProgress = targetProgress;
+    this._displayProgress = 0.01;
+    const animObj = { val: 0 };
+    Tween.stopAllByTarget(animObj);
+    tween(animObj)
+      .to(
+        duration,
+        { val: targetProgress },
+        {
+          easing: 'cubicOut',
+          onUpdate: () => {
+            this._displayProgress = animObj.val;
+            onTick?.(Math.round(animObj.val * 100));
+            this.redraw();
+          },
+        },
+      )
+      .call(() => {
+        this._displayProgress = this._targetProgress;
+        onTick?.(Math.round(this._targetProgress * 100));
+        this.redraw();
+      })
+      .start();
   }
 
   protected update(dt: number): void {
@@ -42,12 +71,14 @@ export class RadialProgressRing extends Component {
     g.stroke();
 
     // Active acid-lime progress arc
-    const startAngle = Math.PI * 0.5;
-    const endAngle = startAngle - Math.PI * 2 * this._progress;
-    g.strokeColor = new Color(202, 226, 12, 255);
-    g.lineWidth = this._thickness;
-    g.arc(0, 0, this._radius, startAngle, endAngle, true);
-    g.stroke();
+    if (this._displayProgress > 0.004) {
+      const startAngle = Math.PI * 0.5;
+      const endAngle = startAngle - Math.PI * 2 * this._displayProgress;
+      g.strokeColor = new Color(202, 226, 12, 255);
+      g.lineWidth = this._thickness;
+      g.arc(0, 0, this._radius, startAngle, endAngle, true);
+      g.stroke();
+    }
 
     // Outer dashed orbital tick ring
     g.strokeColor = new Color(210, 232, 30, 150);

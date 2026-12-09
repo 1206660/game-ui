@@ -1,9 +1,23 @@
-import { BlockInputEvents, Color, HorizontalTextAlignment, Label, Node, SpriteFrame, UIOpacity, Vec3, tween } from 'cc';
+import {
+  BlockInputEvents,
+  Color,
+  EffectAsset,
+  HorizontalTextAlignment,
+  Label,
+  Node,
+  SpriteFrame,
+  Tween,
+  UIOpacity,
+  Vec3,
+  tween,
+} from 'cc';
 import { PhantasmGameState } from '../data/PhantasmModels';
 import { AcidShape } from '../ui/AcidShape';
 import {
+  CharacterRevealFX,
   PE_COLORS,
   PhantasmFonts,
+  animatePopIn,
   attachButton,
   createChamferCard,
   createIcon,
@@ -12,7 +26,6 @@ import {
   createRoundedCard,
   createSprite,
   createWrappedLabel,
-  showNodeFade,
 } from '../ui/PhantasmUIBuilder';
 
 export interface GachaScreenCallbacks {
@@ -22,21 +35,25 @@ export interface GachaScreenCallbacks {
 }
 
 /**
- * Gacha Recruitment screen matching BV1hjkxz1EM8 f_17.2.png:
- * Left dark 5-pool list + 仓库/兑换;
- * Center-right banner with SPECIAL RECRUITMENT watermark, 3 heroines key art, countdown, pity counter,
- * and 一次招募 (160) / 十次招募 (1600) CTA buttons + result modal.
+ * Gacha Recruitment screen with 2-stage dynamic Trio bloom entrance, staggered pool tabs,
+ * featured name chip cascade, and interactive pull result modal.
  */
 export class GachaScreen {
   public readonly root: Node;
   private _state: PhantasmGameState;
+  private _leftList!: Node;
+  private _poolCards: Node[] = [];
   private _poolHighlightNodes: Node[] = [];
+  private _trioHolder!: Node;
+  private _trioReveal!: CharacterRevealFX;
   private _poolTitleLbl!: Label;
   private _poolSubLbl!: Label;
   private _poolBadgeLbl!: Label;
   private _countdownLbl!: Label;
   private _pityLbl!: Label;
+  private _featuredChips: Node[] = [];
   private _featuredLbls: Label[] = [];
+  private _bottomStrip!: Node;
   private _resultOverlay!: Node;
   private _resultBodyLbl!: Label;
   private _resultTitleLbl!: Label;
@@ -46,21 +63,23 @@ export class GachaScreen {
     state: PhantasmGameState,
     fonts: PhantasmFonts,
     artMap: Map<string, SpriteFrame>,
+    revealEffect: EffectAsset | null,
     cb: GachaScreenCallbacks,
   ) {
     this._state = state;
     this.root = createNode('GachaScreen', parent, 0, 0, 1920, 1080);
 
     // 1. LEFT DARK POOL LIST (x = -736, y = -22, w = 352, h = 860)
-    const leftList = createChamferCard('GachaPoolList', this.root, -736, -22, 352, 860, PE_COLORS.cardDark, PE_COLORS.borderDark, 20, 16);
-    createLabel(leftList, 'RECRUIT // 干员招募', 0, 392, 310, 30, 18, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.CENTER, true);
+    this._leftList = createChamferCard('GachaPoolList', this.root, -736, -22, 352, 860, PE_COLORS.cardDark, PE_COLORS.borderDark, 20, 16);
+    createLabel(this._leftList, 'RECRUIT // 干员招募', 0, 392, 310, 30, 18, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.CENTER, true);
 
     for (let i = 0; i < state.gachaPools.length; i++) {
       const p = state.gachaPools[i];
       const py = 282 - i * 116;
-      const item = createChamferCard(`Pool_${i}`, leftList, 0, py, 316, 98, new Color(26, 29, 26, 244), new Color(68, 72, 64, 200), 14, 10);
+      const item = createChamferCard(`Pool_${i}`, this._leftList, 0, py, 316, 98, new Color(26, 29, 26, 244), new Color(68, 72, 64, 200), 14, 10);
       const hi = createRoundedCard(`PoolHi_${i}`, item, 0, 0, 316, 98, 10, new Color(199, 224, 9, 44), PE_COLORS.lime);
       this._poolHighlightNodes.push(hi);
+      this._poolCards.push(item);
 
       const badge = createRoundedCard(`PoolBadge_${i}`, item, -92, 22, 92, 24, 6, i === 1 ? PE_COLORS.lime : new Color(56, 62, 52, 255));
       createLabel(badge, p.badge, 0, 0, 88, 22, 13, i === 1 ? PE_COLORS.textDark : PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
@@ -72,25 +91,24 @@ export class GachaScreen {
         () => {
           this._state.selectedGachaPoolIndex = i;
           this.refresh();
+          this.playTrioEntrance();
           cb.onShowNotice(`切换招募卡池：「${p.title}」`);
         },
         cb.onHover,
       );
     }
 
-    // Bottom Left: 仓库 & 兑换
-    const depotBtn = createRoundedCard('BtnDepot', leftList, -78, -372, 148, 56, 14, new Color(36, 40, 36, 255), PE_COLORS.borderSoft);
+    const depotBtn = createRoundedCard('BtnDepot', this._leftList, -78, -372, 148, 56, 14, new Color(36, 40, 36, 255), PE_COLORS.borderSoft);
     createLabel(depotBtn, '仓库', 0, 0, 120, 34, 22, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
     attachButton(depotBtn, () => cb.onShowNotice('招募信标仓库：当前持有寻访凭证 12 枚'), cb.onHover);
 
-    const exBtn = createRoundedCard('BtnExchange', leftList, 78, -372, 148, 56, 14, new Color(36, 40, 36, 255), PE_COLORS.lime);
+    const exBtn = createRoundedCard('BtnExchange', this._leftList, 78, -372, 148, 56, 14, new Color(36, 40, 36, 255), PE_COLORS.lime);
     createLabel(exBtn, '兑换', 0, 0, 120, 34, 22, PE_COLORS.limeBright, fonts.sans, HorizontalTextAlignment.CENTER, true);
     attachButton(exBtn, () => cb.onShowNotice('寻访参数兑换商店：可用信标兑换 6★ 干员'), cb.onHover);
 
     // 2. RIGHT BANNER SHOWCASE (x = 186, y = -22, w = 1432, h = 860)
     const stage = createChamferCard('GachaShowcase', this.root, 186, -22, 1432, 860, PE_COLORS.cardWhite, PE_COLORS.borderSoft, 28, 22);
 
-    // Decorative cream-lime backdrop strip + watermark
     createRoundedCard('LimeSplashBg', stage, 140, 20, 1080, 620, 32, new Color(233, 238, 198, 140));
     this._poolSubLbl = createLabel(
       stage,
@@ -106,16 +124,10 @@ export class GachaScreen {
       true,
     );
 
-    // Trio character artwork centered nicely
-    const trioHolder = createNode('TrioArtHolder', stage, 170, -18, 1060, 634);
-    createSprite('TrioArtSprite', trioHolder, artMap.get('char_gacha_trio') ?? null, 0, 0, 1060, 634);
-    tween(trioHolder)
-      .repeatForever(
-        tween()
-          .to(3.4, { position: new Vec3(170, -10, 0) }, { easing: 'sineInOut' })
-          .to(3.4, { position: new Vec3(170, -18, 0) }, { easing: 'sineInOut' }),
-      )
-      .start();
+    // Trio character artwork with CharacterRevealFX
+    this._trioHolder = createNode('TrioArtHolder', stage, 170, -18, 1060, 634);
+    const trioSp = createSprite('TrioArtSprite', this._trioHolder, artMap.get('char_gacha_trio') ?? null, 0, 0, 1060, 634);
+    this._trioReveal = new CharacterRevealFX(trioSp, revealEffect, 32, 24);
 
     // Top-left Banner Header & Timer
     const badgePill = createRoundedCard('ActiveBadgePill', stage, -616, 355, 114, 34, 8, PE_COLORS.cardDark);
@@ -137,18 +149,19 @@ export class GachaScreen {
     const cdPill = createRoundedCard('CountdownPill', stage, -508, 202, 320, 38, 10, new Color(24, 26, 24, 232));
     this._countdownLbl = createLabel(cdPill, '23天18时42秒', 0, 0, 290, 28, 19, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.CENTER, true);
 
-    // Featured Trio Name Chips along left-mid
+    // Featured Trio Name Chips
     for (let f = 0; f < 3; f++) {
       const chip = createChamferCard(`FeatChip_${f}`, stage, -536, 98 - f * 66, 248, 52, new Color(20, 22, 20, 232), PE_COLORS.lime, 12, 8);
       createIcon(chip, 'star4', -92, 0, 18, PE_COLORS.limeBright);
       const fl = createLabel(chip, '克萝兰', 14, 0, 170, 32, 22, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.LEFT, true);
+      this._featuredChips.push(chip);
       this._featuredLbls.push(fl);
     }
 
-    // Bottom Bar: Pity counter + 一次招募 (160) + 十次招募 (1600)
-    const bottomStrip = createChamferCard('GachaBottomStrip', stage, 0, -356, 1372, 112, new Color(22, 24, 22, 244), PE_COLORS.borderDark, 18, 14);
+    // Bottom Bar
+    this._bottomStrip = createChamferCard('GachaBottomStrip', stage, 0, -356, 1372, 112, new Color(22, 24, 22, 244), PE_COLORS.borderDark, 18, 14);
     this._pityLbl = createLabel(
-      bottomStrip,
+      this._bottomStrip,
       `剩余招募次数：${state.gachaRemaining} / ${state.gachaMax}`,
       -410,
       0,
@@ -161,26 +174,25 @@ export class GachaScreen {
       true,
     );
 
-    const pull1Btn = createChamferCard('BtnPull1', bottomStrip, 165, 0, 300, 76, new Color(46, 50, 46, 255), PE_COLORS.borderSoft, 14, 10);
+    const pull1Btn = createChamferCard('BtnPull1', this._bottomStrip, 165, 0, 300, 76, new Color(46, 50, 46, 255), PE_COLORS.borderSoft, 14, 10);
     createLabel(pull1Btn, '一次招募', -42, 0, 160, 40, 26, PE_COLORS.textLight, fonts.sans, HorizontalTextAlignment.CENTER, true);
     createIcon(pull1Btn, 'diamond', 62, 0, 22, PE_COLORS.cyanAccent);
     createLabel(pull1Btn, '160', 105, 0, 68, 32, 22, PE_COLORS.limePale, fonts.sans, HorizontalTextAlignment.LEFT, true);
-    attachButton(pull1Btn, () => thistriggerPull(1, 160, cb), cb.onHover);
 
-    const pull10Btn = createChamferCard('BtnPull10', bottomStrip, 505, 0, 326, 76, PE_COLORS.lime, new Color(138, 160, 5, 255), 14, 10);
+    const pull10Btn = createChamferCard('BtnPull10', this._bottomStrip, 505, 0, 326, 76, PE_COLORS.lime, new Color(138, 160, 5, 255), 14, 10);
     createLabel(pull10Btn, '十次招募', -52, 0, 168, 40, 26, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.CENTER, true);
     createIcon(pull10Btn, 'diamond', 52, 0, 22, PE_COLORS.textDark);
     createLabel(pull10Btn, '1600', 104, 0, 76, 32, 22, PE_COLORS.textDark, fonts.sans, HorizontalTextAlignment.LEFT, true);
     const pullSlashes = createNode('Pull10Slashes', pull10Btn, -138, 0, 28, 24);
     pullSlashes.addComponent(AcidShape).drawDiagonalSlashes(28, 24, 3, PE_COLORS.textDark, 3, 7);
-    attachButton(pull10Btn, () => thistriggerPull(10, 1600, cb), cb.onHover);
 
-    // Helper closure for pulls with interactive result popup
-    const thistriggerPull = (count: number, cost: number, callbacks: GachaScreenCallbacks) => {
-      callbacks.onPull(count, cost);
+    const triggerPull = (count: number, cost: number) => {
+      cb.onPull(count, cost);
       this.refresh();
       this.showResultPopup(count);
     };
+    attachButton(pull1Btn, () => triggerPull(1, 160), cb.onHover);
+    attachButton(pull10Btn, () => triggerPull(10, 1600), cb.onHover);
 
     // 3. IN-SCREEN GACHA RESULT MODAL OVERLAY
     this._resultOverlay = createNode('GachaResultOverlay', this.root, 0, 0, 1920, 1080);
@@ -199,6 +211,25 @@ export class GachaScreen {
     this._resultOverlay.active = false;
 
     this.refresh();
+  }
+
+  private playTrioEntrance(): void {
+    Tween.stopAllByTarget(this._trioHolder);
+    this._trioHolder.setPosition(new Vec3(220, -34, 0));
+    this._trioHolder.setScale(new Vec3(1.14, 1.14, 1));
+    this._trioReveal.play(0.62, 32, 24);
+    tween(this._trioHolder)
+      .to(0.58, { position: new Vec3(170, -18, 0), scale: new Vec3(1, 1, 1) }, { easing: 'cubicOut' })
+      .call(() => {
+        tween(this._trioHolder)
+          .repeatForever(
+            tween()
+              .to(3.4, { position: new Vec3(170, -10, 0) }, { easing: 'sineInOut' })
+              .to(3.4, { position: new Vec3(170, -18, 0) }, { easing: 'sineInOut' }),
+          )
+          .start();
+      })
+      .start();
   }
 
   private showResultPopup(count: number): void {
@@ -235,11 +266,23 @@ export class GachaScreen {
 
   public show(): void {
     this._resultOverlay.active = false;
+    this.root.active = true;
+    const op = this.root.getComponent(UIOpacity) ?? this.root.addComponent(UIOpacity);
+    op.opacity = 255;
+
+    animatePopIn(this._leftList, 0.04, -100, 0, 1.0, 0.34);
+    this._poolCards.forEach((p, idx) => animatePopIn(p, 0.1 + idx * 0.05, -48, 0, 0.96, 0.28));
+
+    this.playTrioEntrance();
+    animatePopIn(this._poolTitleLbl.node, 0.14, -40, 14, 0.94, 0.36);
+    this._featuredChips.forEach((ch, idx) => animatePopIn(ch, 0.22 + idx * 0.06, -54, 0, 0.96, 0.28));
+    animatePopIn(this._bottomStrip, 0.28, 0, -48, 0.98, 0.32);
+
     this.refresh();
-    showNodeFade(this.root, 0.2);
   }
 
   public hide(): void {
+    Tween.stopAllByTarget(this._trioHolder);
     this.root.active = false;
   }
 }
