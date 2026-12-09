@@ -1,18 +1,26 @@
-# Unity generated folders (root and nested)
-/[Ll]ibrary/
-/[Tt]emp/
-/[Oo]bj/
-/[Bb]uild/
-/[Bb]uilds/
-/[Ll]ogs/
-/[Uu]ser[Ss]ettings/
-/[Mm]emoryCaptures/
-/[Rr]ecordings/
-/[Aa]ssets/AssetStoreTools*
-.utmp/
-.gradle/
+# Unity generated folders (under unity/)
+unity/[Ll]ibrary/
+unity/[Tt]emp/
+unity/[Oo]bj/
+unity/[Bb]uild/
+unity/[Bb]uilds/
+unity/[Ll]ogs/
+unity/[Uu]ser[Ss]ettings/
+unity/[Mm]emoryCaptures/
+unity/[Rr]ecordings/
+unity/.utmp/
+unity/.gradle/
+unity/Assets/AssetStoreTools*
 
-# Unity3D / Visual Studio / Rider / VS Code generated files
+# Cocos Creator generated folders (under cocos/)
+cocos/library/
+cocos/temp/
+cocos/local/
+cocos/build/
+cocos/profiles/
+cocos/node_modules/
+
+# IDE & compiler artifacts
 .vs/
 .vscode/
 .idea/
@@ -33,21 +41,17 @@ ExportedObj/
 *.mdb
 *.opendb
 *.VC.db
-
-# Unity3D generated meta files for ignored debug symbols
 *.pidb.meta
 *.pdb.meta
 *.mdb.meta
 
-# Unity3D crash/build outputs
+# Build outputs & OS files
 sysinfo.txt
 *.apk
 *.aab
 *.unitypackage
 *.app
 crashlytics-build.properties
-
-# OS generated files
 .DS_Store
 .DS_Store?
 ._*

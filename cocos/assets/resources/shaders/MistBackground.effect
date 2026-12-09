@@ -1,0 +1,138 @@
+CCEffect %{
+  techniques:
+  - passes:
+    - vert: sprite-vs:vert
+      frag: sprite-fs:frag
+      depthStencilState:
+        depthTest: false
+        depthWrite: false
+      blendState:
+        targets:
+        - blend: true
+          blendSrc: src_alpha
+          blendDst: one_minus_src_alpha
+          blendDstAlpha: one_minus_src_alpha
+      rasterizerState:
+        cullMode: none
+      properties:
+        parallax: { value: [0, 0, 0, 0] }
+        purgeTint: { value: 0.0 }
+        animTime: { value: 0.0 }
+}%
+
+CCProgram sprite-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  #if USE_LOCAL
+    #include <builtin/uniforms/cc-local>
+  #endif
+  in vec3 a_position;
+  in vec2 a_texCoord;
+  in vec4 a_color;
+
+  out vec4 v_color;
+  out vec2 uv0;
+
+  vec4 vert () {
+    vec4 pos = vec4(a_position, 1.0);
+    #if USE_LOCAL
+      pos = cc_matWorld * pos;
+    #endif
+    pos = cc_matViewProj * pos;
+    uv0 = a_texCoord;
+    v_color = a_color;
+    return pos;
+  }
+}%
+
+CCProgram sprite-fs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+
+  in vec4 v_color;
+  in vec2 uv0;
+
+  uniform MistParams {
+    vec4 parallax;
+    float purgeTint;
+    float animTime;
+  };
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 5; i++) {
+      v += a * noise(p);
+      p = rot * p * 2.04 + vec2(1.7, 9.2);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  vec4 frag () {
+    float t = cc_time.x + animTime;
+    vec2 uv = uv0;
+    vec2 aspectUv = vec2((uv.x - 0.5) * 1.7778, uv.y - 0.5);
+    vec2 p = aspectUv * 2.1 + parallax.xy * 0.15;
+
+    vec2 q = vec2(
+      fbm(p + vec2(0.0, 0.0) + t * vec2(0.018, 0.008)),
+      fbm(p + vec2(5.2, 1.3) + t * vec2(-0.014, 0.012))
+    );
+    float f = fbm(p + 2.4 * q + t * vec2(0.012, -0.006));
+
+    // Cool silver-blue mist palette matching ZERO PROJECT reference
+    vec3 colDeep = vec3(0.57, 0.63, 0.69);
+    vec3 colMid  = vec3(0.71, 0.76, 0.81);
+    vec3 colHigh = vec3(0.84, 0.88, 0.91);
+
+    vec3 col = mix(colDeep, colMid, smoothstep(0.22, 0.62, f));
+    col = mix(col, colHigh, smoothstep(0.55, 0.92, f));
+
+    // Sunlit atmospheric glow on right half + subtle diagonal shaft
+    float rightGlow = smoothstep(0.10, 0.95, uv.x) * (1.0 - abs(uv.y - 0.58) * 0.80);
+    float diagShaft = exp(-pow((uv.y - 0.55) - (uv.x - 0.62) * 0.45, 2.0) * 10.0);
+    col += vec3(0.06, 0.07, 0.08) * rightGlow;
+    col += vec3(0.04, 0.05, 0.06) * diagShaft * smoothstep(0.25, 0.85, uv.x);
+
+    // Drifting light motes ("First Light Particles")
+    vec2 gridUv = aspectUv * 18.0 + vec2(t * 0.09, -t * 0.12);
+    vec2 cell = floor(gridUv);
+    vec2 local = fract(gridUv) - 0.5;
+    float rnd = hash21(cell);
+    if (rnd > 0.82) {
+      vec2 offset = vec2(hash21(cell + 3.1) - 0.5, hash21(cell + 7.7) - 0.5) * 0.6;
+      float d = length(local - offset);
+      float mote = smoothstep(0.09, 0.0, d) * (0.45 + 0.55 * sin(t * 1.8 + rnd * 25.0));
+      col += vec3(0.18, 0.20, 0.22) * mote;
+    }
+
+    // Soft corner vignette
+    float distCenter = length(vec2((uv.x - 0.5) * 1.15, uv.y - 0.5));
+    float vig = smoothstep(0.35, 0.98, distCenter);
+    col = mix(col, col * vec3(0.86, 0.89, 0.92), vig * 0.65);
+
+    // Subtle warm crimson atmosphere shift during PURGE ARMED
+    col = mix(col, col * vec3(1.03, 0.95, 0.95) + vec3(0.04, 0.0, 0.0), clamp(purgeTint, 0.0, 1.0));
+
+    return vec4(col, 1.0) * v_color;
+  }
+}%

@@ -1,33 +1,33 @@
-# ZERO PROJECT — Unity 6 Main Menu UI
+# ZERO PROJECT — Game UI (Unity 6 & Cocos Creator 3.8.8)
 
-A playable Unity 6 (`6000.6.1f1`, URP 17.6.0) recreation of the **ZERO PROJECT** main menu UI from [Bilibili BV1Gf1xzZE5r](https://www.bilibili.com/video/BV1Gf1xzZE5r/), including the reference video at `Reference/BV1Gf1xzZE5r.mp4`.
+Dual-engine recreation of the **ZERO PROJECT** main menu UI from [Bilibili BV1Gf1xzZE5r](https://www.bilibili.com/video/BV1Gf1xzZE5r/), organized into three parallel directories:
 
-## Features
+```text
+game-ui/
+├── unity/    # Unity 6 (6000.6.1f1, URP 17.6.0) project
+├── cocos/    # Cocos Creator 3.8.8 TypeScript + GLSL project
+└── docs/     # Reference video (BV1Gf1xzZE5r.mp4) & architecture docs
+```
 
-- **Intro Transition**: Volumetric radial rays around a centered 3D octahedron crystal, diagonal crystalline slash wipe (`IntroOverlay.shader`), and smooth crystal glide to the menu rail.
-- **Dynamic Mist Backdrop**: Procedural multi-octave FBM cloud layer (`MistBackground.shader`) with floating motes, mouse parallax, and `PURGE ARMED` warm atmospheric shift.
-- **3D Crystal Studios (URP HLSL)**: Faceted glass shell (`CrystalFacet.shader`), glowing core (`CrystalCore.shader`), 3D edge wireframe (`CrystalWireframe.shader`), orbital ring, and satellites rendered via off-screen RenderTextures.
-- **Vector uGUI Components**:
-  - `SlantedPanel`: Parallelogram cards with gradients, offset shadows, borders, and clipped argyle diamond lattice.
-  - `WaveformGraphic`: Live dual-wave resonance oscilloscope (`SYNC 100%`, `NO SIGNAL`, `PURGE ARMED`).
-  - `CornerBracketsGraphic`, `VectorIconGraphic`, and 17-bar `SpectrumVisualizer`.
-- **Interactive Screens**:
-  - **Main Menu**: `NEW GAME`, `LOAD`, `SETTINGS`, `EXIT`, `CONTINUE` with synced right-side description banner.
-  - **Load Memory**: 3 save slots (`向日葵花田`, `测试庭院`, `空槽位`), two-tier slot/action focus, live `PURGE ARMED` state on `DELETE`, and slot deletion.
-  - **Options**: **General** tab (4×10-segment perceptual volume bars, language toggle `简体中文`/`English`, camera feedback, character outline) & **Keybindings** tab (11 scrollable bindings, live keyboard rebinding, gamepad glyphs, reset defaults).
+## Quick Start
 
-## Opening & Running
-
-1. Clone the repository (uses standard Git — `HeitiSCMedium.ttf` is subsetted to GB2312 Level-1 + UI symbols so the whole repo stays lightweight without requiring Git LFS):
+### Unity (`unity/`)
+1. Clone with standard Git (no Git LFS required):
    ```bash
    git clone https://github.com/1206660/game-ui.git
    ```
-2. Open the folder in **Unity `6000.6.1f1`**.
-3. Open `Assets/ZeroProject/Scenes/MainMenu.unity` (recommended Game view aspect: `1920x1080` / `16:9`) and press **Play**.
-4. Optional: Rebuild the scene programmatically via `ZeroProject -> Build Main Menu Scene`.
+2. Open `unity/` in **Unity `6000.6.1f1`**.
+3. Open `unity/Assets/ZeroProject/Scenes/MainMenu.unity` (recommended Game view: `1920×1080` / `16:9`) and press **Play**.
+
+### Cocos Creator (`cocos/`)
+1. Open `cocos/` in **Cocos Creator `3.8.8`**.
+2. Open `cocos/assets/scenes/MainMenu.scene` and click **Preview** (or build `web-desktop` via CLI).
+
+## Documentation & Reference
+- Architecture & cross-engine mapping: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Reference video: [`docs/reference/BV1Gf1xzZE5r.mp4`](docs/reference/BV1Gf1xzZE5r.mp4)
 
 ## Controls
-
 - `W/S` or `↑/↓` / Mouse Hover: Navigate items
 - `Enter` / `Space` / Click: Confirm / Rebind key
 - `A/D` or `←/→`: Switch Load/Delete actions or adjust settings
